@@ -17,6 +17,17 @@ them and drives the LEDs. The Pi only makes outbound connections, so the home ne
 | `simulator/` | A simulated table, so everything works without hardware. See [simulator/README.md](simulator/README.md). |
 | `Containerfile.simulator` | Hosts the simulator (server and simulated table in one app, no Kafka) on Aiven Runtime. |
 
+## Live demo (deployed on Aiven)
+
+| What | Link |
+| --- | --- |
+| Simulated table (read-only viewer) | https://newly-handy-reptile.eur-1.aiven.app/ |
+| MCP endpoint (needs `Authorization: Bearer <token>`) | https://newly-handy-reptile.eur-1.aiven.app/mcp |
+| Original project (real table, Kafka and Pi) | https://github.com/Aiven-Labs/mcp-iot-agent |
+
+This is the hosted simulator from [path 2](#2-host-the-simulator-on-aiven-runtime), running as an Aiven Runtime
+app. Ask the repository owner for the token, or deploy your own copy.
+
 ## Tools
 
 | Tool | What it does |
