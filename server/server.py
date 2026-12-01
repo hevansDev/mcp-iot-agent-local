@@ -18,6 +18,10 @@ TOPIC = os.environ.get("KAFKA_TOPIC", "table-lights")
 # LOCAL_PUBLISH_URL switches the server to local mode: commands are POSTed to the controller's
 # local HTTP source (see simulator/) instead of going to Kafka. No Aiven account needed.
 LOCAL_PUBLISH_URL = os.environ.get("LOCAL_PUBLISH_URL")
+# Simulator only: serve the simulated table's viewer pages (/, /pixels, /status) from this same port.
+LOCAL_VIEWER_URL = os.environ.get("LOCAL_VIEWER_URL")
+# 0.0.0.0 inside a container; the simulator's run.py sets 127.0.0.1 for local runs.
+HOST = os.environ.get("HOST", "0.0.0.0")
 AUTH_TOKEN = os.environ.get("MCP_AUTH_TOKEN") or ("local-dev-token" if LOCAL_PUBLISH_URL else None)
 if AUTH_TOKEN is None:
     raise KeyError("MCP_AUTH_TOKEN")
@@ -59,7 +63,7 @@ last_state: dict = {"color": None, "brightness": None, "effect": None, "display"
 mcp = FastMCP(
     "tetris-table",
     stateless_http=True,
-    host="0.0.0.0",
+    host=HOST,
     # Aiven's proxy sets its own Host header; auth is the bearer token below.
     transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
 )
@@ -257,9 +261,38 @@ class BearerAuth:
         await self.app(scope, receive, send)
 
 
-app = BearerAuth(mcp.streamable_http_app())
+class ViewerProxy:
+    """Simulator only (LOCAL_VIEWER_URL set): pass the viewer's read-only pages through, unauthenticated.
+    Everything else, including /mcp, still goes to the bearer-token check."""
+
+    PATHS = ("/", "/pixels", "/status")
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if LOCAL_VIEWER_URL and scope["type"] == "http" and scope["method"] == "GET" and scope["path"] in self.PATHS:
+            import asyncio
+            import urllib.request
+
+            def fetch():
+                with urllib.request.urlopen(LOCAL_VIEWER_URL.rstrip("/") + scope["path"], timeout=3) as r:
+                    return r.status, r.headers.get("Content-Type", "text/plain"), r.read()
+
+            try:
+                status, ctype, body = await asyncio.to_thread(fetch)
+            except Exception:
+                status, ctype, body = 502, "text/plain", b"simulator viewer not reachable"
+            await send({"type": "http.response.start", "status": status,
+                        "headers": [(b"content-type", ctype.encode()), (b"cache-control", b"no-store")]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        await self.app(scope, receive, send)
+
+
+app = ViewerProxy(BearerAuth(mcp.streamable_http_app()))
 
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
+    uvicorn.run(app, host=HOST, port=int(os.environ.get("PORT", "8000")))

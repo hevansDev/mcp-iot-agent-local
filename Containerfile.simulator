@@ -1,0 +1,15 @@
+# Hosted simulator: the simulated table, the MCP server and the viewer in one container, no Kafka.
+# Deploy as an Aiven Runtime app with containerfile ./Containerfile.simulator, port 8000,
+# and a secret MCP_AUTH_TOKEN. Viewer: the app URL (/). MCP endpoint: <app URL>/mcp.
+FROM python:3.12-slim
+
+WORKDIR /app
+COPY simulator/requirements.txt simulator-requirements.txt
+RUN pip install --no-cache-dir -r simulator-requirements.txt
+COPY server/server.py server/server.py
+COPY bridge/table_lights.py bridge/table_lights.py
+COPY simulator/ simulator/
+
+ENV PORT=8000
+EXPOSE 8000
+CMD ["python", "simulator/run.py", "--public"]

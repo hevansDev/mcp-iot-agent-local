@@ -66,6 +66,17 @@ or use the MCP Inspector with the same URL and header.
 Set `FLIP_X=1` or `FLIP_Y=1` (in the environment or an `--env-file`) to see how orientation settings
 change what the table shows. The viewer's "show wiring order" box draws the LED snake.
 
+## Host it (Aiven Runtime)
+
+`Containerfile.simulator` packages the simulated table, the MCP server and the viewer as one app, with no Kafka.
+Deploy it as an Aiven Runtime app with the Containerfile path `./Containerfile.simulator`, port `8000`, and a
+secret `MCP_AUTH_TOKEN`. Then:
+
+- the app's URL shows the live simulated table (read-only, no login);
+- `<app URL>/mcp` is the MCP endpoint (bearer token required), so an Aiven Agent or any MCP client can drive it.
+
+It refuses to start in this mode without a real `MCP_AUTH_TOKEN`. Locally, `run.py` listens on `127.0.0.1` only.
+
 ## How it works
 
 - `simulator/rpi_ws281x.py` implements the small part of the library the controller uses

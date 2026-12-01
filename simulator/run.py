@@ -12,6 +12,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -37,6 +39,9 @@ def main():
     ap.add_argument("--no-server", action="store_true", help="don't start the local MCP server")
     ap.add_argument("--terminal", action="store_true", help="draw the table in the terminal")
     ap.add_argument("--no-browser", action="store_true", help="don't open the viewer in a browser")
+    ap.add_argument("--public", action="store_true",
+                    help="hosted mode (e.g. Aiven Runtime): serve the MCP server and viewer on $PORT for everyone; "
+                         "requires a real MCP_AUTH_TOKEN")
     ap.add_argument("--viewer-port", type=int, default=8765)
     ap.add_argument("--mcp-port", type=int, default=8000)
     ap.add_argument("--source-port", type=int, default=8766)
@@ -56,16 +61,37 @@ def main():
 
     server = None
     token = os.environ.get("MCP_AUTH_TOKEN", "local-dev-token")
+    if args.public:
+        if args.kafka or args.no_server:
+            sys.exit("--public runs the MCP server and the simulator together; drop --kafka / --no-server")
+        if not os.environ.get("MCP_AUTH_TOKEN") or token == "local-dev-token":
+            sys.exit("--public needs a real MCP_AUTH_TOKEN (the server would be reachable by anyone)")
+        args.mcp_port = int(os.environ.get("PORT", args.mcp_port))
+        args.no_browser = True
     if not args.kafka and not args.no_server:
         env = dict(os.environ, PORT=str(args.mcp_port), MCP_AUTH_TOKEN=token,
-                   LOCAL_PUBLISH_URL=f"http://127.0.0.1:{args.source_port}/command")
+                   LOCAL_PUBLISH_URL=f"http://127.0.0.1:{args.source_port}/command",
+                   # local runs are reachable from this computer only; --public listens on all interfaces
+                   HOST="0.0.0.0" if args.public else "127.0.0.1")
+        if args.public:
+            env["LOCAL_VIEWER_URL"] = f"http://127.0.0.1:{args.viewer_port}"
         os.environ["SIM_MCP_PORT"] = str(args.mcp_port)
         server = subprocess.Popen([sys.executable, str(ROOT / "server" / "server.py")], env=env)
+        if args.public:             # if the server dies, exit so the platform restarts the whole app
+            def watchdog():
+                while True:
+                    if server.poll() is not None:
+                        print("MCP server exited; stopping", flush=True)
+                        os._exit(1)
+                    time.sleep(2)
+            threading.Thread(target=watchdog, daemon=True).start()
 
     viewer = f"http://127.0.0.1:{args.viewer_port}"
-    if not args.terminal:
+    if args.public:
+        print(f"\n  Hosted simulator: viewer and MCP server on port {args.mcp_port} (MCP at /mcp, token required)\n", flush=True)
+    elif not args.terminal:
         print(f"\n  Simulated table : {viewer}")
-    if server:
+    if server and not args.public:
         print(f"  MCP server      : http://127.0.0.1:{args.mcp_port}/mcp   (Authorization: Bearer {token})")
         print(f"  Try it          : python simulator/send.py demo\n")
     if not args.terminal and not args.no_browser:
