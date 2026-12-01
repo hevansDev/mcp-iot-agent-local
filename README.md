@@ -23,6 +23,7 @@ them and drives the LEDs. The Pi only makes outbound connections, so the home ne
 | --- | --- |
 | Simulated table (read-only viewer) | https://newly-handy-reptile.eur-1.aiven.app/ |
 | MCP endpoint (needs `Authorization: Bearer <token>`) | https://newly-handy-reptile.eur-1.aiven.app/mcp |
+| Aiven Agent using the MCP server (`tetris-table-agent`, needs access to the `dev-sandbox` project) | https://console.aiven.io/account/a2a42f288f66/project/dev-sandbox/agents |
 | The social post | https://hachyderm.io/@HughEvansDev/117489692394491182 |
 
 This is the hosted simulator from [path 2](#2-host-the-simulator-on-aiven-runtime), running as an Aiven Runtime
