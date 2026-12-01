@@ -17,6 +17,12 @@
   .bar { display:flex; gap:18px; flex-wrap:wrap; justify-content:center; margin-top:14px; font-size:13px; color:var(--muted); }
   .bar b { color:var(--text); font-weight:600; }
   label { display:flex; align-items:center; gap:6px; cursor:pointer; }
+  button { background:var(--panel); color:var(--text); border:1px solid #2c343d; border-radius:8px; padding:5px 11px;
+           font:inherit; font-size:13px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  .legend { color:var(--muted); font-size:12px; text-align:center; margin-top:8px; }
+  .legend i { display:inline-block; width:18px; height:3px; background:var(--accent); vertical-align:middle; margin-right:6px; border-radius:2px; }
+  .health { display:flex; gap:16px; flex-wrap:wrap; justify-content:center; margin-top:10px; font-size:13px; color:var(--muted); }
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#c0504d; margin-right:6px; }
   .dot.ok { background:var(--accent); }
 </style>
@@ -25,44 +31,91 @@
   <h1>Simulated Tetris table</h1>
   <div class="sub">10 &times; 20 LEDs, wired as ten snaking columns. This is what the real table would show.</div>
   <div class="table">
-    <div class="edge">&uarr; row 0 &mdash; where game pieces spawn</div>
     <canvas id="c"></canvas>
-    <div class="edge">&darr; row 19 &mdash; the floor</div>
   </div>
+  <div class="legend"><i></i>row 0 &mdash; the edge where game pieces spawn</div>
   <div class="bar">
     <span><span id="dot" class="dot"></span><span id="status">connecting&hellip;</span></span>
     <span>brightness <b id="bri">–</b></span>
     <span>frames <b id="frame">–</b></span>
     <label><input type="checkbox" id="order"> show wiring order</label>
+    <span><button id="rotl" title="Rotate view left (L)">&#x27F2; rotate</button>
+          <button id="rotr" title="Rotate view right (R)">rotate &#x27F3;</button></span>
+  </div>
+  <div class="health">
+    <span><span id="d-ctl" class="dot"></span>controller <b id="t-ctl">–</b></span>
+    <span><span id="d-mcp" class="dot"></span>MCP server <b id="t-mcp">–</b></span>
+    <span>commands come from <b id="t-src">–</b></span>
   </div>
 <script>
-const COLS = 10, ROWS = 20, CELL = 30, PAD = 6;
+const COLS = 10, ROWS = 20, CELL = 30, PAD = 6, EDGE = 8;
 const cv = document.getElementById("c"), ctx = cv.getContext("2d");
-const dpr = window.devicePixelRatio || 1, W = COLS * CELL, H = ROWS * CELL;
-cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
-ctx.scale(dpr, dpr);
+const dpr = window.devicePixelRatio || 1;
 const cell = i => { const col = Math.floor(i / ROWS), k = i % ROWS; return [col, col % 2 === 0 ? k : ROWS - 1 - k]; };
-let snap = null, lastFrame = -1;
+let snap = null, rot = 0;
+
+// View rotation in degrees clockwise (0, 90, 180, 270). Remembered in the browser, or set with ?rot=90.
+try { rot = parseInt(new URLSearchParams(location.search).get("rot") ?? localStorage.getItem("rot") ?? "0", 10) || 0; } catch (e) {}
+rot = ((rot % 360) + 360) % 360;
+const place = (c, r) => rot === 0 ? [c, r] : rot === 90 ? [ROWS - 1 - r, c] : rot === 180 ? [COLS - 1 - c, ROWS - 1 - r] : [r, COLS - 1 - c];
+
+function setupCanvas() {
+  const w = (rot % 180 ? ROWS : COLS) * CELL, h = (rot % 180 ? COLS : ROWS) * CELL;
+  cv.width = (w + 2 * EDGE) * dpr; cv.height = (h + 2 * EDGE) * dpr;
+  cv.style.width = (w + 2 * EDGE) + "px"; cv.style.height = (h + 2 * EDGE) + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, EDGE * dpr, EDGE * dpr);
+  return [w, h];
+}
+function rotate(d) {
+  rot = (rot + d + 360) % 360;
+  try { localStorage.setItem("rot", rot); } catch (e) {}
+  snap && draw();
+}
 
 function draw() {
-  ctx.clearRect(0, 0, W, H);
+  const [W, H] = setupCanvas();
+  ctx.clearRect(-EDGE, -EDGE, W + 2 * EDGE, H + 2 * EDGE);
   ctx.fillStyle = "#0b0d10"; ctx.fillRect(0, 0, W, H);
+  // accent line along the row-0 edge, so you can always tell which way is "up" for the game
+  ctx.fillStyle = "#4cc9b0";
+  const side = { 0: "top", 90: "right", 180: "bottom", 270: "left" }[rot];
+  if (side === "top") ctx.fillRect(0, -5, W, 3);
+  if (side === "bottom") ctx.fillRect(0, H + 2, W, 3);
+  if (side === "left") ctx.fillRect(-5, 0, 3, H);
+  if (side === "right") ctx.fillRect(W + 2, 0, 3, H);
   const showOrder = document.getElementById("order").checked;
   const n = Math.min(snap.n, COLS * ROWS);
   for (let i = 0; i < n; i++) {
-    const [c, r] = cell(i), [R, G, B] = snap.leds[i];
-    const x = c * CELL + CELL / 2, y = r * CELL + CELL / 2, lit = R + G + B > 0;
+    const [c, r] = cell(i), [px, py] = place(c, r), [R, G, B] = snap.leds[i];
+    const x = px * CELL + CELL / 2, y = py * CELL + CELL / 2, lit = R + G + B > 0;
     ctx.beginPath(); ctx.arc(x, y, CELL / 2 - PAD / 2, 0, 7);
     if (lit) { ctx.shadowColor = `rgb(${R},${G},${B})`; ctx.shadowBlur = 12; ctx.fillStyle = `rgb(${R},${G},${B})`; ctx.fill(); ctx.shadowBlur = 0; }
     else { ctx.fillStyle = "#171a1f"; ctx.fill(); }
   }
   if (showOrder) {
     ctx.strokeStyle = "#ffffff30"; ctx.lineWidth = 1; ctx.beginPath();
-    for (let i = 0; i < n; i++) { const [c, r] = cell(i); const x = c * CELL + CELL / 2, y = r * CELL + CELL / 2; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    for (let i = 0; i < n; i++) { const [px, py] = place(...cell(i)); const x = px * CELL + CELL / 2, y = py * CELL + CELL / 2; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
     ctx.stroke();
     ctx.fillStyle = "#ffffffaa"; ctx.font = "9px system-ui"; ctx.textAlign = "center";
-    for (let i = 0; i < n; i += 10) { const [c, r] = cell(i); ctx.fillText(i, c * CELL + CELL / 2, r * CELL + CELL / 2 + 3); }
+    for (let i = 0; i < n; i += 10) { const [px, py] = place(...cell(i)); ctx.fillText(i, px * CELL + CELL / 2, py * CELL + CELL / 2 + 3); }
   }
+}
+
+function health(id, ok, text) {
+  document.getElementById("d-" + id).className = "dot" + (ok === true ? " ok" : "");
+  document.getElementById("t-" + id).textContent = text;
+}
+async function checkStatus() {
+  try {
+    const st = await (await fetch("/status", { cache: "no-store" })).json();
+    health("ctl", true, `live (${st.leds} LEDs)`);
+    health("mcp", st.mcp, st.mcp === null ? "not started here" : st.mcp ? `live on :${st.mcp_port}` : `not answering on :${st.mcp_port}`);
+    document.getElementById("t-src").textContent = st.source === "local" ? "the local MCP server" : st.source === "kafka" ? "Aiven Kafka" : st.source;
+  } catch (e) {
+    health("ctl", false, "not running");
+    health("mcp", false, "unknown");
+  }
+  setTimeout(checkStatus, 2000);
 }
 
 async function tick() {
@@ -73,15 +126,19 @@ async function tick() {
     document.getElementById("status").textContent = "live";
     document.getElementById("bri").textContent = snap.brightness;
     document.getElementById("frame").textContent = snap.frame;
-    if (snap.frame !== lastFrame || true) { lastFrame = snap.frame; draw(); }
+    draw();
   } catch (e) {
     document.getElementById("dot").className = "dot";
-    document.getElementById("status").textContent = "controller not running";
+    document.getElementById("status").textContent = "no signal";
   }
   setTimeout(tick, 50);
 }
 document.getElementById("order").addEventListener("change", () => snap && draw());
+document.getElementById("rotl").addEventListener("click", () => rotate(-90));
+document.getElementById("rotr").addEventListener("click", () => rotate(90));
+document.addEventListener("keydown", e => { if (e.key === "r" || e.key === "R") rotate(90); if (e.key === "l" || e.key === "L") rotate(-90); });
 tick();
+checkStatus();
 </script>
 </body>
 </html>

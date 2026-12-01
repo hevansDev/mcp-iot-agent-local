@@ -18,7 +18,8 @@ drives the 10 x 20 matrix. The Pi only makes outbound connections, so the home n
 Try it without any hardware or cloud account:
 
 ```
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r simulator/requirements.txt
 python simulator/run.py            # opens the simulated table in your browser
-python simulator/send.py demo
+python simulator/send.py demo      # in a second terminal
 ```

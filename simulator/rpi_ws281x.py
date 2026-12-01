@@ -12,6 +12,9 @@ import os
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
+from urllib.parse import urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 COLS, ROWS = 10, 20
@@ -36,13 +39,38 @@ def _led_to_cell(i):
     return col, (k if col % 2 == 0 else ROWS - 1 - k)
 
 
+def _mcp_alive(port):
+    """True if something answers HTTP on the MCP port. A 401 counts: the server is up, we just have no token."""
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/mcp", timeout=0.6)
+        return True
+    except urllib.error.HTTPError:
+        return True
+    except Exception:
+        return False
+
+
+def _status():
+    port = os.environ.get("SIM_MCP_PORT")
+    with _lock:
+        n = _snapshot["n"]
+    return {"controller": True, "leds": n,
+            "source": os.environ.get("SIM_SOURCE", "unknown"),
+            "mcp": _mcp_alive(int(port)) if port else None,
+            "mcp_port": int(port) if port else None}
+
+
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path.startswith("/pixels"):
+        path = urlparse(self.path).path          # ignore ?rot=90 and friends
+        if path.startswith("/status"):
+            body = json.dumps(_status()).encode()
+            ctype = "application/json"
+        elif path.startswith("/pixels"):
             with _lock:
                 body = json.dumps(_snapshot).encode()
             ctype = "application/json"
-        elif self.path in ("/", "/index.html"):
+        elif path in ("/", "/index.html"):
             with open(os.path.join(_HERE, "viewer.html"), "rb") as f:
                 body = f.read()
             ctype = "text/html; charset=utf-8"

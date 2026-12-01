@@ -32,6 +32,15 @@ python simulator/send.py tools                                 # list every tool
 
 That is exactly the path an agent takes: `send.py` makes real MCP calls to the server.
 
+## The viewer
+
+- **Rotate** the view with the buttons, or press `R` / `L`. It's remembered in your browser, or set it with
+  `?rot=90` in the URL (0, 90, 180, 270). The teal line marks row 0, the edge where game pieces spawn.
+  Landscape (90 or 270) is handy for screen recordings.
+- **Status line** under the table: whether the controller is live, whether the MCP server is answering,
+  and where commands come from (the local MCP server, or Aiven Kafka with `--kafka`). It checks every 2 seconds.
+- **Show wiring order** draws the snake the LEDs are wired in.
+
 ## Connect your own MCP client
 
 `run.py` also starts the MCP server at `http://127.0.0.1:8000/mcp`, protected by the bearer token

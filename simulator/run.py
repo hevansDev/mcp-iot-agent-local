@@ -49,6 +49,7 @@ def main():
     os.environ.setdefault("MAX_BRIGHTNESS", "255")
     if args.terminal:
         os.environ["SIM_TERMINAL"] = "1"
+    os.environ["SIM_SOURCE"] = "kafka" if args.kafka else "local"
     if not args.kafka:
         os.environ["TABLE_SOURCE"] = "http"
         os.environ["TABLE_SOURCE_PORT"] = str(args.source_port)
@@ -58,6 +59,7 @@ def main():
     if not args.kafka and not args.no_server:
         env = dict(os.environ, PORT=str(args.mcp_port), MCP_AUTH_TOKEN=token,
                    LOCAL_PUBLISH_URL=f"http://127.0.0.1:{args.source_port}/command")
+        os.environ["SIM_MCP_PORT"] = str(args.mcp_port)
         server = subprocess.Popen([sys.executable, str(ROOT / "server" / "server.py")], env=env)
 
     viewer = f"http://127.0.0.1:{args.viewer_port}"
