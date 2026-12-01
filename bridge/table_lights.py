@@ -15,7 +15,6 @@ Commands (JSON, one per Kafka message):
   animate   {frames: [[20 rows of 10 chars], ...], palette: {char: rgb}, fps, loop}
 """
 import colorsys
-import fcntl
 import json
 import math
 import os
@@ -23,14 +22,18 @@ import signal
 import sys
 import time
 
-from confluent_kafka import Consumer
+try:
+    import fcntl
+except ImportError:          # Windows (simulator only)
+    fcntl = None
+
 from rpi_ws281x import Color, PixelStrip
 
 COLS, ROWS = 10, 20
 LED_COUNT = int(os.environ.get("LED_COUNT", "200"))             # LEDs past the first 200 (side panel) stay dark
 MAX_BRIGHTNESS = int(os.environ.get("MAX_BRIGHTNESS", "200"))   # power-safety cap, 0-255
 TOPIC = os.environ.get("KAFKA_TOPIC", "table-lights")
-LOCK_FILE = "/tmp/tetris_led.lock"                              # the game's lock file
+LOCK_FILE = os.environ.get("TABLE_LOCK_FILE", "/tmp/tetris_led.lock")   # the game's lock file
 FIRST_COL_DOWN = True                                           # same wiring map as tetris_led.py
 EFFECTS = ("solid", "rainbow", "twinkle", "breathe", "chase",   # keep in sync with server.py
            "fire", "plasma", "aurora", "rain", "comet", "fireworks", "wave")
@@ -341,6 +344,8 @@ def render(buf, now):
 def take_lock():
     """Same lock as tetris_led.py: whoever holds it owns the LEDs."""
     f = os.fdopen(os.open(LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o666), "r+")
+    if fcntl is None:
+        return f
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -357,8 +362,69 @@ def _stop(*_):
     raise KeyboardInterrupt
 
 
-def main():
-    lock = take_lock()
+class LocalSource:
+    """Same interface as a Kafka Consumer, fed by HTTP POSTs to http://127.0.0.1:PORT/command.
+    For the simulator: lets the MCP server (or curl) talk to the controller with no Kafka at all."""
+
+    class _Msg:
+        def __init__(self, data):
+            self._data = data
+
+        def error(self):
+            return None
+
+        def value(self):
+            return self._data
+
+    def __init__(self, port):
+        import queue
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        self.q = queue.Queue()
+        q = self.q
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                try:
+                    json.loads(body)
+                except ValueError:
+                    self.send_response(400)
+                    self.end_headers()
+                    return
+                q.put(body)
+                self.send_response(204)
+                self.end_headers()
+
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"table-lights local source: POST JSON commands to /command\n")
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)   # localhost only
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def poll(self, timeout):
+        import queue
+        try:
+            return self._Msg(self.q.get(timeout=timeout))
+        except queue.Empty:
+            return None
+
+    def close(self):
+        self.httpd.shutdown()
+
+
+def make_source():
+    if os.environ.get("TABLE_SOURCE", "kafka") == "http":
+        port = int(os.environ.get("TABLE_SOURCE_PORT", "8766"))
+        print(f"Local source: POST JSON commands to http://127.0.0.1:{port}/command")
+        return LocalSource(port)
+    from confluent_kafka import Consumer
     consumer = Consumer({
         "bootstrap.servers": os.environ["KAFKA_BOOTSTRAP_SERVERS"],
         "security.protocol": "SSL",
@@ -369,10 +435,16 @@ def main():
         "auto.offset.reset": "latest",        # a restart never replays old commands
     })
     consumer.subscribe([TOPIC])
+    return consumer
+
+
+def main():
+    lock = take_lock()
+    consumer = make_source()
     strip = PixelStrip(LED_COUNT, 18, 800000, 10, False, state["bri"], 0)   # same settings as the game
     strip.begin()
     signal.signal(signal.SIGTERM, _stop)
-    print(f"Listening on '{TOPIC}', driving {LED_COUNT} LEDs (brightness cap {MAX_BRIGHTNESS}, "
+    print(f"Listening on '{TOPIC if os.environ.get('TABLE_SOURCE', 'kafka') != 'http' else 'local source'}', driving {LED_COUNT} LEDs (brightness cap {MAX_BRIGHTNESS}, "
           f"flip_x={FLIP_X}, flip_y={FLIP_Y})")
     shown = [None] * LED_COUNT
     shown_bri = None

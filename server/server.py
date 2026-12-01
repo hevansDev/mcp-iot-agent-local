@@ -9,13 +9,18 @@ import os
 import time
 from typing import Optional
 
-from confluent_kafka import Producer
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
 TOPIC = os.environ.get("KAFKA_TOPIC", "table-lights")
-AUTH_TOKEN = os.environ["MCP_AUTH_TOKEN"]
+
+# LOCAL_PUBLISH_URL switches the server to local mode: commands are POSTed to the controller's
+# local HTTP source (see simulator/) instead of going to Kafka. No Aiven account needed.
+LOCAL_PUBLISH_URL = os.environ.get("LOCAL_PUBLISH_URL")
+AUTH_TOKEN = os.environ.get("MCP_AUTH_TOKEN") or ("local-dev-token" if LOCAL_PUBLISH_URL else None)
+if AUTH_TOKEN is None:
+    raise KeyError("MCP_AUTH_TOKEN")
 
 # Effects the table understands. Keep in sync with EFFECTS in bridge/table_lights.py.
 EFFECTS = ("Solid", "Rainbow", "Twinkle", "Breathe", "Chase",
@@ -35,13 +40,17 @@ DEFAULT_PALETTE = {
 
 # Aiven Kafka client-cert auth. PEM contents come in as env vars, so no
 # files need to exist in the container.
-producer = Producer({
-    "bootstrap.servers": os.environ["KAFKA_BOOTSTRAP_SERVERS"],
-    "security.protocol": "SSL",
-    "ssl.ca.pem": os.environ["KAFKA_CA_CERT"],
-    "ssl.certificate.pem": os.environ["KAFKA_ACCESS_CERT"],
-    "ssl.key.pem": os.environ["KAFKA_ACCESS_KEY"],
-})
+producer = None
+if not LOCAL_PUBLISH_URL:
+    from confluent_kafka import Producer
+
+    producer = Producer({
+        "bootstrap.servers": os.environ["KAFKA_BOOTSTRAP_SERVERS"],
+        "security.protocol": "SSL",
+        "ssl.ca.pem": os.environ["KAFKA_CA_CERT"],
+        "ssl.certificate.pem": os.environ["KAFKA_ACCESS_CERT"],
+        "ssl.key.pem": os.environ["KAFKA_ACCESS_KEY"],
+    })
 
 # Remembers the last command sent. The server can't see the table, so this is
 # the "desired state", not a live reading from the lights.
@@ -57,8 +66,18 @@ mcp = FastMCP(
 
 
 def publish(cmd: str, **fields) -> None:
-    """Send a command to Kafka and raise if it wasn't delivered."""
+    """Send a command to Kafka (or the local controller) and raise if it wasn't delivered."""
     msg = {"v": 1, "ts": time.time(), "cmd": cmd, **fields}
+    if LOCAL_PUBLISH_URL:
+        import urllib.request
+
+        req = urllib.request.Request(LOCAL_PUBLISH_URL, json.dumps(msg).encode(),
+                                     {"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=5).read()
+        except Exception as e:
+            raise RuntimeError(f"Local controller not reachable at {LOCAL_PUBLISH_URL}: {e}")
+        return
     errors: list[str] = []
 
     def on_delivery(err, _msg):

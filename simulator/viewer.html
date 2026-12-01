@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulated Tetris table</title>
+<style>
+  :root { --bg:#111418; --panel:#1b2026; --text:#d8dee6; --muted:#7d8896; --accent:#4cc9b0; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;
+         min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:20px 16px; }
+  h1 { font-size:18px; font-weight:600; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:14px; text-align:center; }
+  .table { background:var(--panel); border-radius:14px; padding:14px; box-shadow:0 8px 30px #0008; }
+  canvas { display:block; max-width:100%; height:auto; }
+  .edge { color:var(--muted); font-size:12px; text-align:center; margin:6px 0; letter-spacing:.04em; }
+  .bar { display:flex; gap:18px; flex-wrap:wrap; justify-content:center; margin-top:14px; font-size:13px; color:var(--muted); }
+  .bar b { color:var(--text); font-weight:600; }
+  label { display:flex; align-items:center; gap:6px; cursor:pointer; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#c0504d; margin-right:6px; }
+  .dot.ok { background:var(--accent); }
+</style>
+</head>
+<body>
+  <h1>Simulated Tetris table</h1>
+  <div class="sub">10 &times; 20 LEDs, wired as ten snaking columns. This is what the real table would show.</div>
+  <div class="table">
+    <div class="edge">&uarr; row 0 &mdash; where game pieces spawn</div>
+    <canvas id="c"></canvas>
+    <div class="edge">&darr; row 19 &mdash; the floor</div>
+  </div>
+  <div class="bar">
+    <span><span id="dot" class="dot"></span><span id="status">connecting&hellip;</span></span>
+    <span>brightness <b id="bri">–</b></span>
+    <span>frames <b id="frame">–</b></span>
+    <label><input type="checkbox" id="order"> show wiring order</label>
+  </div>
+<script>
+const COLS = 10, ROWS = 20, CELL = 30, PAD = 6;
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+const dpr = window.devicePixelRatio || 1, W = COLS * CELL, H = ROWS * CELL;
+cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
+ctx.scale(dpr, dpr);
+const cell = i => { const col = Math.floor(i / ROWS), k = i % ROWS; return [col, col % 2 === 0 ? k : ROWS - 1 - k]; };
+let snap = null, lastFrame = -1;
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#0b0d10"; ctx.fillRect(0, 0, W, H);
+  const showOrder = document.getElementById("order").checked;
+  const n = Math.min(snap.n, COLS * ROWS);
+  for (let i = 0; i < n; i++) {
+    const [c, r] = cell(i), [R, G, B] = snap.leds[i];
+    const x = c * CELL + CELL / 2, y = r * CELL + CELL / 2, lit = R + G + B > 0;
+    ctx.beginPath(); ctx.arc(x, y, CELL / 2 - PAD / 2, 0, 7);
+    if (lit) { ctx.shadowColor = `rgb(${R},${G},${B})`; ctx.shadowBlur = 12; ctx.fillStyle = `rgb(${R},${G},${B})`; ctx.fill(); ctx.shadowBlur = 0; }
+    else { ctx.fillStyle = "#171a1f"; ctx.fill(); }
+  }
+  if (showOrder) {
+    ctx.strokeStyle = "#ffffff30"; ctx.lineWidth = 1; ctx.beginPath();
+    for (let i = 0; i < n; i++) { const [c, r] = cell(i); const x = c * CELL + CELL / 2, y = r * CELL + CELL / 2; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    ctx.stroke();
+    ctx.fillStyle = "#ffffffaa"; ctx.font = "9px system-ui"; ctx.textAlign = "center";
+    for (let i = 0; i < n; i += 10) { const [c, r] = cell(i); ctx.fillText(i, c * CELL + CELL / 2, r * CELL + CELL / 2 + 3); }
+  }
+}
+
+async function tick() {
+  try {
+    const res = await fetch("/pixels", { cache: "no-store" });
+    snap = await res.json();
+    document.getElementById("dot").className = "dot ok";
+    document.getElementById("status").textContent = "live";
+    document.getElementById("bri").textContent = snap.brightness;
+    document.getElementById("frame").textContent = snap.frame;
+    if (snap.frame !== lastFrame || true) { lastFrame = snap.frame; draw(); }
+  } catch (e) {
+    document.getElementById("dot").className = "dot";
+    document.getElementById("status").textContent = "controller not running";
+  }
+  setTimeout(tick, 50);
+}
+document.getElementById("order").addEventListener("change", () => snap && draw());
+tick();
+</script>
+</body>
+</html>
